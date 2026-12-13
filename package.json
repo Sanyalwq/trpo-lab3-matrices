@@ -1,0 +1,29 @@
+{
+  "name": "trpo-lab3-matrices",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ЛР3 по ТРПО, вариант 6: сумма и произведение двух прямоугольных матриц",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage"
+  },
+  "keywords": [
+    "trpo",
+    "laboratory-work",
+    "matrices",
+    "express"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "express": "^5.1.0",
+    "pg": "^8.16.3",
+    "swagger-ui-express": "^5.0.1"
+  }
+}
