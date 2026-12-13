@@ -137,7 +137,7 @@ export function computeMatrices(a, b) {
   } else {
     warnings.push({
       code: 'PRODUCT_DIMENSIONS_MISMATCH',
-      message: `Произведение не вычислено: число столбцов первой матрицы (${a.cols}) не равно числу строк второй (${b.rows})`,
+      message: `Произведение не вычислено: столбцов в A — ${a.cols}, строк в B — ${b.rows}`,
     });
   }
 
