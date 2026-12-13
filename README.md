@@ -42,7 +42,7 @@ trpo-lab3-matrices/
 ## Запуск
 
 ```bash
-git clone https://github.com/<username>/trpo-lab3-matrices.git
+git clone https://github.com/Sanyalwq/trpo-lab3-matrices.git
 cd trpo-lab3-matrices
 npm install
 cp .env.example .env          # Windows: copy .env.example .env
