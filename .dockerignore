@@ -1,0 +1,14 @@
+node_modules
+.git
+.gitignore
+.env
+*.log
+coverage
+.nyc_output
+.vscode
+.vs
+data
+pgdata
+Dockerfile
+docker-compose.yml
+render.yaml

@@ -169,6 +169,51 @@ npm start
 `POKEMON_HAS_TRAINING_TODAY` / `REST_COOLDOWN` (409), `TOO_MANY_REQUESTS` (429), `INTERNAL_ERROR` (500).
 Полное описание — в `openapi.yaml` и в Swagger UI.
 
+## Развёртывание (ЛР5)
+
+### Вариант 1 — Render (тариф Free, рекомендуется)
+
+В репозитории лежит `render.yaml` (Blueprint): он создаёт бесплатный PostgreSQL `pokearena-db`
+и веб-сервис `pokearena-api` (Node.js), связывает `DATABASE_URL` и запускает команду
+`npm run db:deploy && npm start` (при каждом деплое идемпотентно применяются `db/schema.sql`
+и `db/seed.sql` с демо-данными и учётными записями).
+
+1. Открыть <https://render.com/deploy?repo=https://github.com/Sanyalwq/trpo-lab3-matrices>
+   (или в панели Render: **New + → Blueprint** и выбрать репозиторий `trpo-lab3-matrices`).
+2. Подтвердить создание сервисов (тариф Free, регион Frankfurt).
+3. Дождаться окончания деплоя. Публичные адреса:
+   * API: `https://<имя-сервиса>.onrender.com` (например, `https://pokearena-api.onrender.com`);
+   * Swagger UI: `https://<имя-сервиса>.onrender.com/docs`;
+   * спецификация: `https://<имя-сервиса>.onrender.com/openapi.yaml`, `/openapi.json`;
+   * проверка состояния: `https://<имя-сервиса>.onrender.com/api/v1/health`.
+4. Учётные записи из `db/seed.sql` доступны сразу после первого деплоя (см. таблицу выше):
+   Администратор — `admin@poke.example` / `Admin12345!`, Оператор — `curator@poke.example` / `Curator12345!`,
+   Пользователи — `ivanov@poke.example` и `petrova@poke.example` / `Trainer12345!`.
+
+Ограничения тарифа Free: веб-сервис «засыпает» через 15 минут без запросов и просыпается за ~30 секунд
+при первом обращении; бесплатный PostgreSQL Render действует ограниченный период (по условиям Render).
+Сервис доступен без VPN.
+
+### Вариант 2 — Docker / Docker Compose (локально или на Koyeb и др.)
+
+```bash
+docker compose up --build -d
+# API: http://localhost:3000, Swagger UI: http://localhost:3000/docs
+```
+
+`docker-compose.yml` поднимает PostgreSQL 16 (`db`) и API (`api`), автоматически применяет SQL-скрипты.
+Для Koyeb используется `Dockerfile`: в настройках сервиса нужно задать `DATABASE_URL` на внешнюю
+PostgreSQL (например, Neon/Supabase/Render) и `DATABASE_SSL=true`; сборка и запуск выполняются из репозитория.
+
+### Переменные окружения
+
+| Переменная | Назначение |
+|---|---|
+| `PORT` | порт HTTP-сервера (платформа задаёт сама) |
+| `DATABASE_URL` | строка подключения PostgreSQL |
+| `DATABASE_SSL` | `true` для внешней облачной БД с обязательным SSL |
+| `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX` | настройки ручного middleware 429 (по умолчанию 60000 мс и 100 запросов на IP) |
+
 ## Тесты
 
 ```bash

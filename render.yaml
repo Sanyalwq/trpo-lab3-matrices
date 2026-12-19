@@ -1,0 +1,35 @@
+# Blueprint для Render (тариф Free): веб-сервис PokéArena + PostgreSQL.
+# Развёртывание: https://render.com/deploy?repo=https://github.com/Sanyalwq/trpo-lab3-matrices
+# или в панели Render: New + -> Blueprint -> выбрать репозиторий.
+databases:
+  - name: pokearena-db
+    databaseName: pokearena
+    user: pokearena
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: pokearena-api
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: npm ci
+    startCommand: npm run db:deploy && npm start
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20.19.0"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: pokearena-db
+          property: connectionString
+      - key: DATABASE_SSL
+        value: "false"
+      - key: RATE_LIMIT_MAX
+        value: "100"
+      - key: RATE_LIMIT_WINDOW_MS
+        value: "60000"
