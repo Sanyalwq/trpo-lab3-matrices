@@ -28,7 +28,9 @@ trpo-lab3-matrices/
 │   ├── schema.sql            # таблицы, ограничения, индексы, триггеры updated_at
 │   └── seed.sql              # 18 стихий, 324 пары эффективности, виды, статусы, пресеты, демо-данные
 ├── scripts/
-│   └── db-deploy.js          # npm run db:deploy: применяет schema.sql + seed.sql
+│   ├── db-create.js          # npm run db:create: пересоздаёт пустую базу данных (DROP + CREATE)
+│   ├── db-deploy.js          # npm run db:deploy: применяет schema.sql + seed.sql
+│   └── db-inspect.js         # npm run db:inspect: показывает таблицы, учётные записи, покемонов, тренировки
 ├── src/
 │   ├── app.js                # сборка Express: PokéArena + ЛР3 + Swagger + обработчик ошибок
 │   ├── db.js                 # пул pg, транзакции tx(), журнал операций ЛР3
@@ -53,10 +55,10 @@ cd trpo-lab3-matrices
 npm install
 copy .env.example .env            # Windows; в Git Bash: cp .env.example .env
 
-# 1. Создать базу данных (один раз; или через psql -U postgres -f db/create_database.sql)
-createdb pokearena
+# 1. Пересоздать пустую базу данных pokearena (DROP + CREATE; или psql -U postgres -f db/create_database.sql)
+npm run db:create
 
-# 2. Создать таблицы и наполнить данными (скрипт идемпотентен)
+# 2. Создать таблицы и наполнить данными (скрипты идемпотентны)
 npm run db:deploy
 
 # 3. Запустить сервер
@@ -65,6 +67,32 @@ npm start
 
 Сервер: <http://localhost:3000>, Swagger UI: <http://localhost:3000/docs>, `openapi.yaml`: <http://localhost:3000/openapi.yaml>.
 Для подключения к внешней облачной БД задайте `DATABASE_SSL=true`.
+
+### Локальный запуск для демонстрации (Windows)
+
+Если PostgreSQL установлен (или используется локальный кластер), порядок команд в терминале такой:
+
+```powershell
+# 1. Запустить сервер PostgreSQL (пример для кластера в C:\Stud\video\pgdata_demo)
+pg_ctl -D C:\Stud\video\pgdata_demo -l C:\Stud\video\pg.log start
+
+# 2. Пересоздать пустую базу и применить SQL-скрипты
+npm run db:create
+npm run db:deploy
+
+# 3. Запустить сервер (окно оставить открытым)
+npm start
+
+# 4. В другом окне: проверить тесты и содержимое БД
+npm test
+npm run db:inspect
+
+# 5. Остановка: Ctrl+C в окне сервера, затем
+pg_ctl -D C:\Stud\video\pgdata_demo stop
+```
+
+Для демонстрации middleware 429 в `.env` можно задать небольшие значения, например
+`RATE_LIMIT_WINDOW_MS=15000` и `RATE_LIMIT_MAX=15` (по умолчанию 60000 мс и 100 запросов на IP).
 
 ### SQL-скрипты развёртывания БД
 
@@ -77,7 +105,8 @@ npm start
   виды покемонов, статусы, пресеты тренировок, демо-учётные записи, покемоны и журнал тренировок.
 
 Проверить содержимое БД (сводку по таблицам, учётные записи, покемонов, тренировки и `audit_log`):
-`$env:DATABASE_URL="postgresql://..."; node scripts/db-inspect.js` (для внешней БД с SSL — `$env:DATABASE_SSL="true"`).
+`npm run db:inspect` (читает `DATABASE_URL` из `.env`; для разовой проверки другой БД можно задать
+`$env:DATABASE_URL="postgresql://..."`, для внешней БД с SSL — `$env:DATABASE_SSL="true"`).
 
 ## Учётные записи (демо-данные)
 

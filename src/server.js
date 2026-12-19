@@ -16,7 +16,7 @@ const db = createDatabase({
 const app = createApp({ db });
 
 const server = app.listen(port, async () => {
-  console.log(`Матричный сервис запущен: http://localhost:${port}`);
+  console.log(`PokéArena API запущен: http://localhost:${port}`);
   console.log(`Swagger UI:            http://localhost:${port}/docs`);
   if (!db.enabled) {
     console.log('База данных:           не сконфигурирована (DATABASE_URL не задан)');

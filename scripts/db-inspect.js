@@ -1,6 +1,6 @@
 /**
  * Просмотр состояния базы данных PokéArena (удобно для демонстрации взаимодействия ПО с БД).
- * Запуск: DATABASE_URL=... node scripts/db-inspect.js
+ * Запуск: npm run db:inspect (DATABASE_URL берётся из .env или окружения).
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
