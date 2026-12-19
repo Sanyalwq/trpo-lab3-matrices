@@ -1,13 +1,18 @@
+import fs from 'node:fs';
 import express from 'express';
 import swaggerUi from 'swagger-ui-express';
+import YAML from 'yaml';
 
-import { openapi } from './openapi.js';
 import { ApiError } from './errors.js';
 import { computeMatrices, parseMatrix } from './matrix.js';
 import { listOperations, logOperation } from './db.js';
+import { createPokeArenaRouter } from './pokearena/routes.js';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
+
+const openapiPath = new URL('../openapi.yaml', import.meta.url);
+const openapiDocument = YAML.parse(fs.readFileSync(openapiPath, 'utf8'));
 
 function parseLimit(raw) {
   if (raw === undefined) return DEFAULT_LIMIT;
@@ -34,20 +39,27 @@ function requireJson(req, res, next) {
 
 /**
  * Создаёт экземпляр Express-приложения.
- * База данных передаётся снаружи, поэтому приложение легко тестировать.
+ * Включает:
+ *  - PokéArena API (лабораторные работы №4–5, 31 endpoint);
+ *  - сервис из ЛР3 (вариант 6: сумма и произведение матриц) — сохранён в том же проекте;
+ *  - Swagger UI по openapi.yaml.
  */
 export function createApp({ db, logger = console }) {
   const app = express();
   const startedAt = Date.now();
 
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
-  app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi, {
-    customSiteTitle: 'Матричный сервис — ЛР3',
+  app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapiDocument, {
+    customSiteTitle: 'PokéArena API — ЛР4',
     swaggerOptions: { displayRequestDuration: true },
   }));
-  app.get('/openapi.json', (req, res) => res.json(openapi));
+  app.get('/openapi.json', (req, res) => res.json(openapiDocument));
+  app.get('/openapi.yaml', (req, res) => {
+    res.type('application/yaml').send(fs.readFileSync(openapiPath, 'utf8'));
+  });
   app.get('/', (req, res) => res.redirect('/docs'));
 
   app.get('/api/v1/health', async (req, res, next) => {
@@ -67,6 +79,8 @@ export function createApp({ db, logger = console }) {
       next(err);
     }
   });
+
+  /* ---------- ЛР3: сервис суммы и произведения матриц (сохранён) ---------- */
 
   app.post('/api/v1/matrices/operations', requireJson, async (req, res, next) => {
     try {
@@ -119,6 +133,10 @@ export function createApp({ db, logger = console }) {
       next(err);
     }
   });
+
+  /* ---------- PokéArena API (ЛР4–ЛР5) ---------- */
+
+  app.use('/api/v1', createPokeArenaRouter({ db }));
 
   app.use((req, res, next) => {
     next(new ApiError(404, 'NOT_FOUND', `Маршрут ${req.method} ${req.path} не найден`));

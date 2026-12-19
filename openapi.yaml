@@ -1,0 +1,3375 @@
+openapi: 3.0.3
+info:
+  title: PokéArena API — каталог покемонов и их тренеров
+  version: 2.0.0
+  description: 'REST API сервиса PokéArena (лабораторные работы №4–№5 по ТРПО). Обмен — HTTP и JSON (Content-Type: application/json), кодировка UTF-8, базовый путь /api/v1. Авторизация упрощена до заголовка X-User-Id: в нём передаётся UUID учётной записи с флагом is_logged_in = true. Успешный ответ: { "data": ... }. Ответ с ошибкой: { "error": { "code", "message", "details": [...] } }. В реализации два обязательных middleware: requireRole (403 FORBIDDEN) и rateLimit (429 TOO_MANY_REQUESTS, по умолчанию 100 запросов в минуту на IP).'
+servers:
+  - url: /
+    description: Текущий хост (локально http://localhost:3000)
+tags:
+  - name: Auth
+    description: Регистрация, подтверждение email, вход, восстановление пароля, выход
+  - name: Аккаунт
+    description: Своя учётная запись и личная статистика
+  - name: Справочники
+    description: Стихии и таблица эффективности
+  - name: Каталог
+    description: Публичный каталог покемонов
+  - name: Тренеры и лидерборд
+    description: Профили тренеров, покрытие стихий, лидерборд
+  - name: Покемоны пользователя
+    description: Создание, редактирование, удаление, тренировка и отдых своих покемонов
+  - name: Оператор
+    description: Редактирование чужих карточек, снятие с публикации, публичные данные тренера (роли OPERATOR, ADMIN)
+  - name: Администратор
+    description: Управление учётными записями и удаление записей (роль ADMIN)
+  - name: ЛР3 (сохранено)
+    description: Сервис суммы и произведения матриц из лабораторной работы №3, сохранённый в том же проекте
+paths:
+  /api/v1/auth/login:
+    post:
+      tags:
+        - Auth
+      summary: Авторизация
+      description: Гость входит по email и паролю. Сервер включает флаг is_logged_in и возвращает данные учётной записи. Неподтверждённый email и заблокированная учётная запись не допускаются.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+            example:
+              email: ivanov@poke.example
+              password: Trainer12345!
+      responses:
+        "200":
+          description: Флаг входа включён; идентификатор id передаётся далее в X-User-Id
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LoginData"
+              example:
+                data:
+                  id: 11111111-1111-4111-8111-111111111101
+                  email: ivanov@poke.example
+                  displayName: Иван Иванов
+                  role: USER
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: &a1
+                error:
+                  code: VALIDATION_ERROR
+                  message: Переданные данные не прошли проверку
+                  details:
+                    - field: field
+                      message: Поле заполнено неверно
+        "401":
+          description: INVALID_CREDENTIALS — Неверный email или пароль
+          x-error-code: INVALID_CREDENTIALS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: INVALID_CREDENTIALS
+                  message: Неверный email или пароль
+                  details:
+                    - field: email
+                      message: Пара email и пароль не подошла
+        "403":
+          description: ALREADY_AUTHENTICATED — Auth-метод вызван с заголовком уже вошедшей учётной записи
+          x-error-code: ALREADY_AUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: &a2
+                error:
+                  code: ALREADY_AUTHENTICATED
+                  message: Заголовок X-User-Id уже содержит вошедшую учётную запись
+                  details:
+                    - field: X-User-Id
+                      message: Сначала выполните выход из текущей учётной записи
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: &a3
+                error:
+                  code: TOO_MANY_REQUESTS
+                  message: Превышен лимит частоты запросов
+                  details:
+                    - field: limit
+                      message: Не более 100 запросов за 60000 мс
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: &a4
+                error:
+                  code: INTERNAL_ERROR
+                  message: Внутренняя ошибка сервера
+                  details: []
+  /api/v1/auth/register:
+    post:
+      tags:
+        - Auth
+      summary: Регистрация
+      description: Гость создаёт учётную запись с ролью USER. Письмо не отправляется; после успеха требуется подтверждение email.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Учётная запись создана, email ещё не подтверждён
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RegisterData"
+              example:
+                data:
+                  accountId: 55555555-5555-4555-8555-555555555105
+                  email: new.trainer@poke.example
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "403":
+          description: ALREADY_AUTHENTICATED — Auth-метод вызван с заголовком уже вошедшей учётной записи
+          x-error-code: ALREADY_AUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a2
+        "409":
+          description: EMAIL_ALREADY_EXISTS — Email уже занят
+          x-error-code: EMAIL_ALREADY_EXISTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: &a12
+                error:
+                  code: EMAIL_ALREADY_EXISTS
+                  message: Email уже зарегистрирован в системе
+                  details:
+                    - field: email
+                      message: Указанный email уже занят
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/auth/confirm-email:
+    post:
+      tags:
+        - Auth
+      summary: Подтверждение email
+      description: Гость повторно присылает email, указанный при регистрации. Сервер устанавливает email_confirmed = true.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmEmailRequest"
+      responses:
+        "200":
+          description: Email подтверждён
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/EmailConfirmedData"
+              example:
+                data:
+                  emailConfirmed: true
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "403":
+          description: ALREADY_AUTHENTICATED — Auth-метод вызван с заголовком уже вошедшей учётной записи
+          x-error-code: ALREADY_AUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a2
+        "404":
+          description: ACCOUNT_NOT_FOUND — Учётная запись с указанным email/ID не найдена
+          x-error-code: ACCOUNT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: &a5
+                error:
+                  code: ACCOUNT_NOT_FOUND
+                  message: Учётная запись не найдена
+                  details:
+                    - field: id
+                      message: Учётной записи с таким id нет
+        "409":
+          description: EMAIL_ALREADY_CONFIRMED — Email уже подтверждён
+          x-error-code: EMAIL_ALREADY_CONFIRMED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: EMAIL_ALREADY_CONFIRMED
+                  message: Email уже был подтверждён ранее
+                  details:
+                    - field: email
+                      message: Email уже подтверждён
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/auth/password-reset:
+    post:
+      tags:
+        - Auth
+      summary: Восстановление пароля
+      description: "Один запрос: email и новый пароль. Пароль меняется, если учётная запись существует и email подтверждён; флаг is_logged_in снимается."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordResetRequest"
+      responses:
+        "200":
+          description: Пароль заменён, флаг входа снят
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PasswordChangedData"
+              example:
+                data:
+                  passwordChanged: true
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "403":
+          description: ALREADY_AUTHENTICATED — Auth-метод вызван с заголовком уже вошедшей учётной записи
+          x-error-code: ALREADY_AUTHENTICATED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a2
+        "404":
+          description: ACCOUNT_NOT_FOUND — Учётная запись с указанным email/ID не найдена
+          x-error-code: ACCOUNT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a5
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/account:
+    get:
+      tags:
+        - Аккаунт
+      summary: Получение информации о своей учётной записи
+      description: Возвращает профиль учётной записи из заголовка X-User-Id. Пароль и хэш не отдаются.
+      security: &a6
+        - XUserId: []
+      responses:
+        "200":
+          description: Профиль возвращён
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AccountData"
+              example:
+                data:
+                  id: 11111111-1111-4111-8111-111111111101
+                  email: ivanov@poke.example
+                  displayName: Иван Иванов
+                  role: USER
+                  emailConfirmed: true
+                  region: Минск
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: &a7
+                error:
+                  code: UNAUTHORIZED
+                  message: Нет заголовка X-User-Id или вход не выполнен
+                  details:
+                    - field: X-User-Id
+                      message: Требуется идентификатор учётной записи с is_logged_in = true
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/auth/logout:
+    post:
+      tags:
+        - Auth
+      summary: Выход из учётной записи
+      description: Снимает флаг is_logged_in у учётной записи из заголовка X-User-Id. Тело запроса отсутствует.
+      security: *a6
+      responses:
+        "200":
+          description: Флаг входа снят
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LoggedOutData"
+              example:
+                data:
+                  loggedOut: true
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/types:
+    get:
+      tags:
+        - Справочники
+      summary: Справочник стихий и таблица эффективности
+      description: "Возвращает 18 стихий и матрицу множителей для всех пар «атакующая — защищающаяся». Доступно всем ролям, ответ кэшируется (Cache-Control: public, max-age=300)."
+      security: []
+      responses:
+        "200":
+          description: Справочник возвращён
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/TypesData"
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/pokemon:
+    get:
+      tags:
+        - Каталог
+      summary: Список покемонов (поиск и фильтры)
+      description: Публичный каталог с поиском и фильтрами. Возвращает только опубликованные карточки (is_public = true). Если совпадений нет — пустой массив.
+      security: []
+      parameters:
+        - &a11
+          name: type
+          in: query
+          required: false
+          description: Фильтр по коду стихии из справочника types
+          schema:
+            type: string
+        - name: minLevel
+          in: query
+          required: false
+          description: Нижняя граница уровня (1..100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+        - name: maxLevel
+          in: query
+          required: false
+          description: Верхняя граница уровня (1..100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+        - &a10
+          name: region
+          in: query
+          required: false
+          description: Фильтр по региону тренера (без учёта регистра)
+          schema:
+            type: string
+        - name: search
+          in: query
+          required: false
+          description: Поиск по имени покемона, названию или коду вида
+          schema:
+            type: string
+        - name: page
+          in: query
+          required: false
+          description: Номер страницы (с 1)
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          description: Размер страницы (1..100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Список возвращён
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PokemonListData"
+              example:
+                data:
+                  items:
+                    - id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa201
+                      nickname: Пика
+                      species: PIKACHU
+                      level: 40
+                      status: OK
+                      rating: 324
+                  total: 1
+                  page: 1
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+    post:
+      tags:
+        - Покемоны пользователя
+      summary: Создание карточки покемона
+      description: "Пользователь создаёт карточку своего покемона. Вид определяет стихии, стартовый уровень задаёт тренер. Начальные значения: опыт 0, здоровье 100, стресс 0, статус OK, карточка опубликована."
+      security: *a6
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePokemonRequest"
+      responses:
+        "201":
+          description: Карточка создана
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PokemonCreatedData"
+              example:
+                data:
+                  id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa205
+                  level: 40
+                  status: OK
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "404":
+          description: SPECIES_NOT_FOUND — Вид покемона с таким кодом отсутствует в справочнике
+          x-error-code: SPECIES_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: SPECIES_NOT_FOUND
+                  message: Вид покемона не найден
+                  details:
+                    - field: speciesCode
+                      message: Вида с таким кодом нет в справочнике
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/pokemon/my:
+    get:
+      tags:
+        - Покемоны пользователя
+      summary: Список своих покемонов
+      description: Возвращает все карточки текущего пользователя, включая скрытые (is_public = false). Доступно Пользователю, Оператору и Администратору.
+      security: *a6
+      responses:
+        "200":
+          description: Список возвращён
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/MyPokemonListData"
+              example:
+                data:
+                  items:
+                    - id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa201
+                      nickname: Пика
+                      species: PIKACHU
+                      level: 40
+                      health: 90
+                      stress: 20
+                      status: OK
+                      rating: 324
+                  total: 1
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/pokemon/{id}:
+    get:
+      tags:
+        - Каталог
+      summary: Один покемон (карточка)
+      description: Возвращает одну карточку, её боевой рейтинг и статус. Скрытые карточки публично не отдаются.
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор карточки покемона
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Карточка возвращена
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PokemonCardData"
+              example:
+                data:
+                  id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa201
+                  nickname: Пика
+                  species: PIKACHU
+                  types:
+                    - ELECTRIC
+                  level: 40
+                  health: 90
+                  stress: 20
+                  status: OK
+                  rating: 324
+        "404":
+          description: POKEMON_NOT_FOUND — Карточка покемона не найдена или снята с публикации
+          x-error-code: POKEMON_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: &a8
+                error:
+                  code: POKEMON_NOT_FOUND
+                  message: Карточка покемона не найдена
+                  details:
+                    - field: id
+                      message: Карточки с таким id нет или она снята с публикации
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+    patch:
+      tags:
+        - Покемоны пользователя
+      summary: Редактирование своей карточки
+      description: Пользователь меняет имя своего покемона. Стихии и уровень после создания меняет только Оператор (PATCH /operator/pokemon/{id}).
+      security: *a6
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор карточки покемона
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePokemonRequest"
+      responses:
+        "200":
+          description: Карточка обновлена
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PokemonUpdatedData"
+              example:
+                data:
+                  id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa201
+                  nickname: Пикачу
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: &a9
+                error:
+                  code: FORBIDDEN
+                  message: Недостаточно прав доступа
+                  details:
+                    - field: role
+                      message: Операция недоступна для текущей роли или ресурс принадлежит другому тренеру
+        "404":
+          description: POKEMON_NOT_FOUND — Карточка покемона не найдена или снята с публикации
+          x-error-code: POKEMON_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a8
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+    delete:
+      tags:
+        - Покемоны пользователя
+      summary: Удаление своей карточки
+      description: Пользователь удаляет свою карточку. Запрещено, если у покемона есть тренировка за текущие сутки (409 POKEMON_HAS_TRAINING_TODAY).
+      security: *a6
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор карточки покемона
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Карточка удалена
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DeletedData"
+              example:
+                data:
+                  deleted: true
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a9
+        "404":
+          description: POKEMON_NOT_FOUND — Карточка покемона не найдена или снята с публикации
+          x-error-code: POKEMON_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a8
+        "409":
+          description: POKEMON_HAS_TRAINING_TODAY — Тренировка за текущие сутки уже была — удаление запрещено
+          x-error-code: POKEMON_HAS_TRAINING_TODAY
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: POKEMON_HAS_TRAINING_TODAY
+                  message: "Карточку нельзя удалить: тренировка за текущие сутки уже была"
+                  details:
+                    - field: id
+                      message: У покемона есть тренировка за сегодня
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/pokemon/{id}/rating:
+    get:
+      tags:
+        - Каталог
+      summary: Боевой рейтинг покемона
+      description: "Считает боевой рейтинг по формуле: уровень × 10 × (здоровье / 100) × (1 − стресс / 200). При стрессе 80 и выше флаг tired = true (в лидерборд не идёт)."
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор карточки покемона
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Рейтинг рассчитан
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PokemonRatingData"
+              example:
+                data:
+                  id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa201
+                  rating: 324
+                  tired: false
+                  factors:
+                    level: 40
+                    health: 90
+                    stress: 20
+        "404":
+          description: POKEMON_NOT_FOUND — Карточка покемона не найдена или снята с публикации
+          x-error-code: POKEMON_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a8
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/pokemon/{id}/status:
+    get:
+      tags:
+        - Покемоны пользователя
+      summary: Статус покемона
+      description: "Возвращает статус, который выставляется только правилами: OK (в форме), TIRED (устал), INJURED (травмирован) или RESTING (на отдыхе), а также признак canTrain."
+      security: *a6
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор карточки покемона
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Статус возвращён
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/StatusData"
+              example:
+                data:
+                  id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa201
+                  status: OK
+                  label: В форме
+                  canTrain: true
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "404":
+          description: POKEMON_NOT_FOUND — Карточка покемона не найдена или снята с публикации
+          x-error-code: POKEMON_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a8
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/trainers/{id}:
+    get:
+      tags:
+        - Тренеры и лидерборд
+      summary: Публичный профиль тренера
+      description: Показывает ник, регион, число покемонов и рейтинг тренера. Контакты (email) видны только авторизованным пользователям; Гостю возвращается null.
+      security:
+        - {}
+        - XUserId: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор тренера (учётной записи)
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Профиль возвращён
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/TrainerProfileData"
+              example:
+                data:
+                  id: 11111111-1111-4111-8111-111111111101
+                  displayName: Иван Иванов
+                  region: Минск
+                  pokemonCount: 3
+                  teamRating: 794
+                  contacts: null
+        "404":
+          description: ACCOUNT_NOT_FOUND — Учётная запись с указанным email/ID не найдена
+          x-error-code: ACCOUNT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a5
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/trainers/{id}/coverage:
+    get:
+      tags:
+        - Тренеры и лидерборд
+      summary: Покрытие стихий команды
+      description: Считает по таблице эффективности, какие стихии команда бьёт вдвое сильнее (covered) и какие стихии бьют её вдвое сильнее (vulnerable), а также бонус = 1 + 0,02·покрыто − 0,01·уязвимо. Усталые покемоны (стресс ≥ 80) в расчёт не входят.
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор тренера
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Расчёт выполнен
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CoverageData"
+        "404":
+          description: ACCOUNT_NOT_FOUND — Учётная запись с указанным email/ID не найдена
+          x-error-code: ACCOUNT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a5
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/leaderboard:
+    get:
+      tags:
+        - Тренеры и лидерборд
+      summary: Лидерборд тренеров
+      description: Публичный рейтинг тренеров с сортировкой по убыванию рейтинга и фильтрами по региону и стихии. В рейтинг попадают тренеры, у которых есть хотя бы один не усталый покемон.
+      security: []
+      parameters:
+        - *a10
+        - *a11
+        - name: page
+          in: query
+          required: false
+          description: Номер страницы (с 1)
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          description: Размер страницы (1..100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Лидерборд возвращён
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LeaderboardData"
+              example:
+                data:
+                  items:
+                    - position: 1
+                      trainerId: 11111111-1111-4111-8111-111111111101
+                      displayName: Иван Иванов
+                      rating: 794
+                  total: 1
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/leaderboard/me:
+    get:
+      tags:
+        - Тренеры и лидерборд
+      summary: Своя позиция в лидерборде
+      description: Возвращает место и рейтинг текущего тренера. Если тренер вне рейтинга, position = null.
+      security: *a6
+      responses:
+        "200":
+          description: Позиция возвращена
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LeaderboardPositionData"
+              example:
+                data:
+                  position: 1
+                  rating: 794
+                  total: 2
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/leaderboard/{trainerId}:
+    get:
+      tags:
+        - Тренеры и лидерборд
+      summary: Позиция тренера в лидерборде
+      description: Возвращает место конкретного тренера в рейтинге. Если тренер вне рейтинга или не существует — 404 ACCOUNT_NOT_FOUND.
+      security: []
+      parameters:
+        - name: trainerId
+          in: path
+          required: true
+          description: Идентификатор тренера
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Позиция возвращена
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LeaderboardPositionData"
+        "404":
+          description: ACCOUNT_NOT_FOUND — Учётная запись с указанным email/ID не найдена
+          x-error-code: ACCOUNT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a5
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/pokemon/{id}/train:
+    post:
+      tags:
+        - Покемоны пользователя
+      summary: Тренировка (лёгкая, средняя, интенсивная)
+      description: Пользователь тренирует своего покемона с выбранной интенсивностью. Проверяются владелец и состояние (здоровье > 20 и стресс < 80), записывается тренировка, обновляются опыт, стресс, здоровье, при 100 опыта повышается уровень. Результат и журнал тренировок сохраняются в БД.
+      security: *a6
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор карточки покемона
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TrainRequest"
+      responses:
+        "200":
+          description: Тренировка начислена
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/TrainResultData"
+              example:
+                data:
+                  id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa201
+                  level: 40
+                  experience: 72
+                  health: 85
+                  stress: 28
+                  status: OK
+                  rating: 292
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a9
+        "404":
+          description: POKEMON_NOT_FOUND — Карточка покемона не найдена или снята с публикации
+          x-error-code: POKEMON_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a8
+        "409":
+          description: POKEMON_EXHAUSTED — Здоровье не выше 20 или стресс 80 и выше — тренировка запрещена
+          x-error-code: POKEMON_EXHAUSTED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: POKEMON_EXHAUSTED
+                  message: "Покемон не может тренироваться: здоровье не выше 20 или стресс 80 и выше"
+                  details:
+                    - field: health
+                      message: "Здоровье: 20 (нужно > 20)"
+                    - field: stress
+                      message: "Стресс: 80 (нужно < 80)"
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/pokemon/{id}/rest:
+    post:
+      tags:
+        - Покемоны пользователя
+      summary: Отдых покемона
+      description: Снимает 15 единиц стресса и возвращает 10 здоровья. Не чаще одного раза в два часа (иначе 409 REST_COOLDOWN).
+      security: *a6
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор карточки покемона
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Отдых применён
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RestResultData"
+              example:
+                data:
+                  id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa201
+                  health: 100
+                  stress: 5
+                  status: OK
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a9
+        "404":
+          description: POKEMON_NOT_FOUND — Карточка покемона не найдена или снята с публикации
+          x-error-code: POKEMON_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a8
+        "409":
+          description: REST_COOLDOWN — Отдых был менее двух часов назад
+          x-error-code: REST_COOLDOWN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: REST_COOLDOWN
+                  message: Отдых был менее двух часов назад
+                  details:
+                    - field: id
+                      message: Повторный отдых доступен не чаще одного раза в два часа
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/account/stats:
+    get:
+      tags:
+        - Аккаунт
+      summary: Личная статистика тренера
+      description: "Сводка по команде текущего тренера: число карточек, сумма боевых рейтингов активных покемонов, бонус покрытия стихий и позиция в лидерборде."
+      security: *a6
+      responses:
+        "200":
+          description: Статистика возвращена
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AccountStatsData"
+              example:
+                data:
+                  pokemonCount: 3
+                  totalRating: 703
+                  coverageBonus: 1.13
+                  position: 1
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/operator/pokemon/{id}:
+    patch:
+      tags:
+        - Оператор
+      summary: Редактирование чужой карточки
+      description: Оператор или Администратор исправляет стихии (через вид), уровень, здоровье или стресс в карточке пользователя; статус пересчитывается по правилам, изменение фиксируется в журнале audit_log. Доступно ролям OPERATOR и ADMIN (middleware 403 FORBIDDEN).
+      security: *a6
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор карточки покемона
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OperatorPokemonPatch"
+      responses:
+        "200":
+          description: Карточка обновлена
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/OperatorPokemonUpdatedData"
+              example:
+                data:
+                  id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa201
+                  level: 45
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a9
+        "404":
+          description: POKEMON_NOT_FOUND — Карточка покемона не найдена или снята с публикации
+          x-error-code: POKEMON_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a8
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/operator/pokemon/{id}/unpublish:
+    post:
+      tags:
+        - Оператор
+      summary: Снятие карточки с публикации
+      description: Оператор или Администратор скрывает карточку из каталога (is_public = false), не удаляя её. Изменение фиксируется в журнале.
+      security: *a6
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор карточки покемона
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Карточка снята с публикации
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/UnpublishData"
+              example:
+                data:
+                  id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa201
+                  isPublic: false
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a9
+        "404":
+          description: POKEMON_NOT_FOUND — Карточка покемона не найдена или снята с публикации
+          x-error-code: POKEMON_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a8
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/operator/trainers/{id}:
+    patch:
+      tags:
+        - Оператор
+      summary: Редактирование публичных данных тренера
+      description: Оператор или Администратор меняет ник и регион тренера; email и пароль недоступны. Изменение фиксируется в журнале.
+      security: *a6
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор тренера
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OperatorTrainerPatch"
+      responses:
+        "200":
+          description: Данные обновлены
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/OperatorTrainerUpdatedData"
+              example:
+                data:
+                  id: 11111111-1111-4111-8111-111111111101
+                  displayName: Иван Иванов
+                  region: Гомель
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a9
+        "404":
+          description: ACCOUNT_NOT_FOUND — Учётная запись с указанным email/ID не найдена
+          x-error-code: ACCOUNT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a5
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/admin/trainers:
+    get:
+      tags:
+        - Администратор
+      summary: Список всех тренеров с контактами
+      description: Администратор видит полные данные учётных записей, включая контакты (email). Доступно только роли ADMIN.
+      security: *a6
+      parameters:
+        - name: page
+          in: query
+          required: false
+          description: Номер страницы (с 1)
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          description: Размер страницы (1..100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Список возвращён
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdminTrainerListData"
+              example:
+                data:
+                  items:
+                    - id: 11111111-1111-4111-8111-111111111101
+                      email: ivanov@poke.example
+                      displayName: Иван Иванов
+                      role: USER
+                      region: Минск
+                  total: 4
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a9
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/admin/operators:
+    post:
+      tags:
+        - Администратор
+      summary: Создание учётной записи Оператора
+      description: Администратор создаёт учётную запись с ролью OPERATOR (email не подтверждён до подтверждения Оператором). Доступно только роли ADMIN.
+      security: *a6
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminOperatorCreate"
+      responses:
+        "201":
+          description: Учётная запись создана
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdminOperatorCreatedData"
+              example:
+                data:
+                  id: 55555555-5555-4555-8555-555555555106
+                  email: curator2@poke.example
+                  role: OPERATOR
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a9
+        "409":
+          description: EMAIL_ALREADY_EXISTS — Email уже занят
+          x-error-code: EMAIL_ALREADY_EXISTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a12
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/admin/operators/{id}:
+    patch:
+      tags:
+        - Администратор
+      summary: Редактирование учётной записи Оператора
+      description: Администратор меняет данные (ник), права (OPERATOR/ADMIN) и блокировку Оператора. Изменение фиксируется в журнале.
+      security: *a6
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор учётной записи Оператора
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminOperatorPatch"
+      responses:
+        "200":
+          description: Данные обновлены
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdminOperatorUpdatedData"
+              example:
+                data:
+                  id: 33333333-3333-4333-8333-333333333103
+                  role: OPERATOR
+                  isBlocked: false
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a9
+        "404":
+          description: ACCOUNT_NOT_FOUND — Учётная запись с указанным email/ID не найдена
+          x-error-code: ACCOUNT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a5
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/admin/accounts/{id}/block:
+    post:
+      tags:
+        - Администратор
+      summary: Блокировка учётной записи
+      description: Администратор блокирует или разблокирует учётную запись. Блокировка запрещает вход (и снимает флаг входа), карточки остаются в каталоге. Изменение фиксируется в журнале.
+      security: *a6
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор учётной записи
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlockRequest"
+      responses:
+        "200":
+          description: Состояние обновлено
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AccountBlockedData"
+              example:
+                data:
+                  id: 22222222-2222-4222-8222-222222222102
+                  isBlocked: true
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a9
+        "404":
+          description: ACCOUNT_NOT_FOUND — Учётная запись с указанным email/ID не найдена
+          x-error-code: ACCOUNT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a5
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/admin/{entity}/{id}:
+    delete:
+      tags:
+        - Администратор
+      summary: Удаление покемона или тренера
+      description: Администратор удаляет покемона (entity = pokemon) или тренера (entity = trainer). Тренировки и карточки удаляются каскадно, лидерборд пересчитывается при следующем запросе. Доступно только роли ADMIN.
+      security: *a6
+      parameters:
+        - name: entity
+          in: path
+          required: true
+          description: "Тип сущности: pokemon или trainer"
+          schema:
+            type: string
+            enum:
+              - pokemon
+              - trainer
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор покемона или тренера
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Запись удалена
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdminDeleteData"
+              example:
+                data:
+                  deleted: true
+                  entity: pokemon
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: Переданные данные не прошли проверку
+                  details:
+                    - field: entity
+                      message: "Допустимые значения entity: pokemon или trainer"
+        "401":
+          description: UNAUTHORIZED — Нет заголовка X-User-Id, учётная запись не найдена или вход не выполнен
+          x-error-code: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a7
+        "403":
+          description: "FORBIDDEN — Недостаточно прав: роль не подходит или карточка принадлежит другому тренеру"
+          x-error-code: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a9
+        "404":
+          description: ACCOUNT_NOT_FOUND — Учётная запись с указанным email/ID не найдена
+          x-error-code: ACCOUNT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a5
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+  /api/v1/matrices/operations:
+    post:
+      tags:
+        - ЛР3 (сохранено)
+      summary: Сумма и произведение двух матриц (ЛР3, вариант 6)
+      description: "Сервис из лабораторной работы №3, сохранённый в проекте: принимает две прямоугольные матрицы и возвращает сумму (при одинаковых размерах) и произведение (если A.cols = B.rows)."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MatrixPairRequest"
+            example:
+              a:
+                - - 1
+                  - 2
+                - - 3
+                  - 4
+              b:
+                - - 5
+                  - 6
+                - - 7
+                  - 8
+      responses:
+        "200":
+          description: Расчёт выполнен
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/MatrixOperationData"
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "415":
+          description: UNSUPPORTED_MEDIA_TYPE — Content-Type не application/json
+          x-error-code: UNSUPPORTED_MEDIA_TYPE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: MATRIX_DIMENSIONS_MISMATCH — размеры не позволяют вычислить ни сумму, ни произведение
+          x-error-code: MATRIX_DIMENSIONS_MISMATCH
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: TOO_MANY_REQUESTS — Превышен лимит частоты запросов (ручной middleware)
+          x-error-code: TOO_MANY_REQUESTS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a3
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+    get:
+      tags:
+        - ЛР3 (сохранено)
+      summary: Журнал последних операций над матрицами
+      description: Возвращает последние записи журнала matrix_operations. Если база данных не сконфигурирована — 503 DATABASE_UNAVAILABLE.
+      security: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Сколько последних записей вернуть (1..100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Список операций
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MatrixLogEntry"
+        "400":
+          description: VALIDATION_ERROR — Ошибка валидации входных данных
+          x-error-code: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a1
+        "500":
+          description: INTERNAL_ERROR — Ошибка доступа к базе данных или внутренняя ошибка сервера
+          x-error-code: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example: *a4
+        "503":
+          description: DATABASE_UNAVAILABLE — база данных не сконфигурирована
+          x-error-code: DATABASE_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  securitySchemes:
+    XUserId:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: UUID учётной записи с активным входом (is_logged_in = true).
+  schemas:
+    Error:
+      type: object
+      description: Единый формат ответа с ошибкой
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+            - details
+          properties:
+            code:
+              type: string
+              description: Машиночитаемый код ошибки из реестра
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              description: Человекочитаемое сообщение об ошибке
+              example: Переданные данные не прошли проверку
+            details:
+              type: array
+              description: Уточнения по полям или причинам ошибки
+              items:
+                type: object
+                properties:
+                  field:
+                    type: string
+                    description: Имя поля или параметра
+                    example: email
+                  message:
+                    type: string
+                    description: Пояснение по полю
+                    example: Некорректный формат email
+    RegisterRequest:
+      type: object
+      required:
+        - email
+        - password
+        - displayName
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 320
+          description: Email учётной записи; сохраняется в нижнем регистре
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: "Пароль: минимум одна буква и одна цифра"
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Ник тренера
+      example:
+        email: new.trainer@poke.example
+        password: Trainer12345!
+        displayName: Новый Тренер
+    ConfirmEmailRequest:
+      type: object
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          format: email
+          description: Email, указанный при регистрации
+      example:
+        email: new.trainer@poke.example
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+          description: Email учётной записи
+        password:
+          type: string
+          description: Пароль
+      example:
+        email: ivanov@poke.example
+        password: Trainer12345!
+    PasswordResetRequest:
+      type: object
+      required:
+        - email
+        - newPassword
+      properties:
+        email:
+          type: string
+          format: email
+          description: Email существующей учётной записи
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: Новый пароль (от 8 до 128 символов, буква и цифра)
+      example:
+        email: ivanov@poke.example
+        newPassword: Trainer98765!
+    CreatePokemonRequest:
+      type: object
+      required:
+        - speciesCode
+        - level
+      properties:
+        speciesCode:
+          type: string
+          maxLength: 32
+          description: Код вида из справочника species (например, PIKACHU)
+        nickname:
+          type: string
+          maxLength: 100
+          nullable: true
+          description: Имя, данное тренером; необязательно
+        level:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Стартовый уровень, 1..100
+      example:
+        speciesCode: PIKACHU
+        nickname: Пика
+        level: 40
+    UpdatePokemonRequest:
+      type: object
+      properties:
+        nickname:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Новое имя покемона
+      example:
+        nickname: Пикачу
+    TrainRequest:
+      type: object
+      required:
+        - intensity
+      properties:
+        intensity:
+          type: string
+          enum:
+            - LIGHT
+            - MEDIUM
+            - HARD
+          description: "Интенсивность тренировки: LIGHT (+5 опыта, +3 стресса, −2 здоровья), MEDIUM (+12, +8, −5), HARD (+25, +18, −10)"
+      example:
+        intensity: MEDIUM
+    OperatorPokemonPatch:
+      type: object
+      properties:
+        level:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Новый уровень
+        health:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Новое здоровье
+        stress:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Новый стресс
+      example:
+        level: 45
+        health: 95
+    OperatorTrainerPatch:
+      type: object
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Новый ник тренера
+        region:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Новый регион
+      example:
+        region: Гомель
+    AdminOperatorCreate:
+      type: object
+      required:
+        - email
+        - password
+        - displayName
+      properties:
+        email:
+          type: string
+          format: email
+          description: Уникальный email Оператора
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: Пароль от 8 до 128 символов
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Ник Оператора
+      example:
+        email: curator2@poke.example
+        password: Curator12345!
+        displayName: Второй Куратор
+    AdminOperatorPatch:
+      type: object
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Новый ник
+        role:
+          type: string
+          enum:
+            - OPERATOR
+            - ADMIN
+          description: Новая роль
+        isBlocked:
+          type: boolean
+          description: Заблокировать или разблокировать учётную запись
+      example:
+        displayName: Ольга Куратова
+        isBlocked: false
+    BlockRequest:
+      type: object
+      required:
+        - blocked
+      properties:
+        blocked:
+          type: boolean
+          description: true — заблокировать, false — разблокировать
+      example:
+        blocked: true
+    RegisterData:
+      type: object
+      properties:
+        accountId:
+          type: string
+          format: uuid
+          description: Идентификатор новой учётной записи
+        email:
+          type: string
+          format: email
+          description: Нормализованный email
+    EmailConfirmedData:
+      type: object
+      properties:
+        emailConfirmed:
+          type: boolean
+          description: true после успешного подтверждения
+    LoginData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор учётной записи (передаётся в заголовке X-User-Id)
+        email:
+          type: string
+          format: email
+          description: Email
+        displayName:
+          type: string
+          description: Ник тренера
+        role:
+          type: string
+          enum:
+            - USER
+            - OPERATOR
+            - ADMIN
+          description: Роль учётной записи
+    PasswordChangedData:
+      type: object
+      properties:
+        passwordChanged:
+          type: boolean
+          description: true — пароль заменён, флаг входа снят
+    LoggedOutData:
+      type: object
+      properties:
+        loggedOut:
+          type: boolean
+          description: true — флаг входа снят
+    AccountData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор учётной записи
+        email:
+          type: string
+          format: email
+          description: Email
+        displayName:
+          type: string
+          description: Ник тренера
+        role:
+          type: string
+          enum:
+            - USER
+            - OPERATOR
+            - ADMIN
+          description: Роль
+        emailConfirmed:
+          type: boolean
+          description: Признак подтверждения email
+        region:
+          type: string
+          nullable: true
+          description: Регион тренера, может быть не задан
+    TypeItem:
+      type: object
+      properties:
+        code:
+          type: string
+          description: Машинный код стихии
+          example: FIRE
+        title:
+          type: string
+          description: Название стихии
+          example: Огненный
+        sortOrder:
+          type: integer
+          description: Порядок вывода в справочнике
+          example: 2
+    EffectivenessItem:
+      type: object
+      properties:
+        attackerCode:
+          type: string
+          description: Код атакующей стихии
+          example: FIRE
+        defenderCode:
+          type: string
+          description: Код защищающейся стихии
+          example: GRASS
+        multiplier:
+          type: number
+          description: "Множитель урона: 2, 1, 0.5 или 0"
+          example: 2
+    TypesData:
+      type: object
+      properties:
+        types:
+          type: array
+          description: 18 стихий справочника
+          items:
+            $ref: "#/components/schemas/TypeItem"
+        effectiveness:
+          type: array
+          description: 324 пары «атакующая — защищающаяся»
+          items:
+            $ref: "#/components/schemas/EffectivenessItem"
+        generation:
+          type: integer
+          description: Поколение таблицы эффективности (сейчас 6)
+          example: 6
+    PokemonListItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор карточки
+        nickname:
+          type: string
+          nullable: true
+          description: Имя покемона
+        species:
+          type: string
+          description: Код вида
+          example: PIKACHU
+        level:
+          type: integer
+          description: Уровень, 1..100
+        status:
+          type: string
+          description: "Код статуса: OK, TIRED, INJURED или RESTING"
+        rating:
+          type: integer
+          description: Боевой рейтинг покемона
+    PokemonListData:
+      type: object
+      properties:
+        items:
+          type: array
+          description: Карточки текущей страницы
+          items:
+            $ref: "#/components/schemas/PokemonListItem"
+        total:
+          type: integer
+          description: Всего подходящих карточек
+        page:
+          type: integer
+          description: Текущая страница
+    PokemonCardData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор покемона
+        nickname:
+          type: string
+          nullable: true
+          description: Имя, данное тренером
+        species:
+          type: string
+          description: Код вида
+        types:
+          type: array
+          items:
+            type: string
+          description: Коды стихий из вида
+        level:
+          type: integer
+          description: Уровень, 1..100
+        health:
+          type: integer
+          description: Здоровье, 0..100
+        stress:
+          type: integer
+          description: Стресс, 0..100
+        status:
+          type: string
+          description: "Код статуса: OK, TIRED, INJURED или RESTING"
+        rating:
+          type: integer
+          description: Боевой рейтинг покемона
+    PokemonRatingFactors:
+      type: object
+      properties:
+        level:
+          type: integer
+          description: Уровень
+        health:
+          type: integer
+          description: Здоровье
+        stress:
+          type: integer
+          description: Стресс
+    PokemonRatingData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор покемона
+        rating:
+          type: integer
+          description: Боевой рейтинг
+        tired:
+          type: boolean
+          description: true при стрессе 80 и выше
+        factors:
+          $ref: "#/components/schemas/PokemonRatingFactors"
+    TrainerProfileData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор тренера
+        displayName:
+          type: string
+          description: Ник тренера
+        region:
+          type: string
+          nullable: true
+          description: Регион
+        pokemonCount:
+          type: integer
+          description: Число карточек в команде
+        teamRating:
+          type: integer
+          description: Рейтинг тренера по формуле
+        contacts:
+          type: object
+          nullable: true
+          description: Контакты для авторизованных пользователей; для Гостя — null
+          properties:
+            email:
+              type: string
+              format: email
+              description: Email тренера
+    CoverageData:
+      type: object
+      properties:
+        covered:
+          type: array
+          items:
+            type: string
+          description: Коды стихий, которые команда бьёт на ×2
+        vulnerable:
+          type: array
+          items:
+            type: string
+          description: Коды стихий, которые бьют команду на ×2
+        bonus:
+          type: number
+          description: "Бонус к рейтингу: 1 + 0,02·покрыто − 0,01·уязвимо"
+          example: 1.13
+    LeaderboardItem:
+      type: object
+      properties:
+        position:
+          type: integer
+          description: Место в рейтинге
+        trainerId:
+          type: string
+          format: uuid
+          description: Идентификатор тренера
+        displayName:
+          type: string
+          description: Ник тренера
+        rating:
+          type: integer
+          description: Рейтинг тренера
+    LeaderboardData:
+      type: object
+      properties:
+        items:
+          type: array
+          description: Строки лидерборда
+          items:
+            $ref: "#/components/schemas/LeaderboardItem"
+        total:
+          type: integer
+          description: Всего тренеров в рейтинге (с учётом фильтров)
+    LeaderboardPositionData:
+      type: object
+      properties:
+        position:
+          type: integer
+          nullable: true
+          description: Место в рейтинге; null, если тренер вне рейтинга
+        trainerId:
+          type: string
+          format: uuid
+          description: Идентификатор тренера
+        rating:
+          type: integer
+          description: Рейтинг тренера
+        total:
+          type: integer
+          description: Всего тренеров в рейтинге
+    MyPokemonListItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор карточки
+        nickname:
+          type: string
+          nullable: true
+          description: Имя покемона
+        species:
+          type: string
+          description: Код вида
+        level:
+          type: integer
+          description: Уровень
+        health:
+          type: integer
+          description: Здоровье
+        stress:
+          type: integer
+          description: Стресс
+        status:
+          type: string
+          description: Код статуса
+        rating:
+          type: integer
+          description: Боевой рейтинг
+    MyPokemonListData:
+      type: object
+      properties:
+        items:
+          type: array
+          description: Все карточки текущего тренера, включая скрытые
+          items:
+            $ref: "#/components/schemas/MyPokemonListItem"
+        total:
+          type: integer
+          description: Число карточек
+    PokemonCreatedData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор новой карточки
+        level:
+          type: integer
+          description: Уровень
+        status:
+          type: string
+          description: Начальный статус (OK)
+    PokemonUpdatedData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор покемона
+        nickname:
+          type: string
+          description: Новое имя
+    DeletedData:
+      type: object
+      properties:
+        deleted:
+          type: boolean
+          description: true — запись удалена
+    TrainResultData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор покемона
+        level:
+          type: integer
+          description: Уровень после тренировки
+        experience:
+          type: integer
+          description: Опыт после тренировки, 0..99
+        health:
+          type: integer
+          description: Здоровье после тренировки, 0..100
+        stress:
+          type: integer
+          description: Стресс после тренировки, 0..100
+        status:
+          type: string
+          description: Код статуса покемона
+        rating:
+          type: integer
+          description: Боевой рейтинг покемона
+    RestResultData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор покемона
+        health:
+          type: integer
+          description: Здоровье после отдыха
+        stress:
+          type: integer
+          description: Стресс после отдыха
+        status:
+          type: string
+          description: Код статуса
+    StatusData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор покемона
+        status:
+          type: string
+          description: OK, TIRED, INJURED или RESTING
+        label:
+          type: string
+          description: Человекочитаемое название статуса
+        canTrain:
+          type: boolean
+          description: Разрешена ли тренировка сейчас
+    AccountStatsData:
+      type: object
+      properties:
+        pokemonCount:
+          type: integer
+          description: Число карточек
+        totalRating:
+          type: integer
+          description: Сумма боевых рейтингов активных покемонов
+        coverageBonus:
+          type: number
+          description: Бонус покрытия стихий
+        position:
+          type: integer
+          nullable: true
+          description: Место в лидерборде (null, если тренер вне рейтинга)
+    OperatorPokemonUpdatedData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор покемона
+        level:
+          type: integer
+          description: Новый уровень
+    UnpublishData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор покемона
+        isPublic:
+          type: boolean
+          description: false — карточка скрыта из каталога
+    OperatorTrainerUpdatedData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор тренера
+        displayName:
+          type: string
+          description: Ник
+        region:
+          type: string
+          nullable: true
+          description: Регион
+    AdminTrainerItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор учётной записи
+        email:
+          type: string
+          format: email
+          description: Email (контакт)
+        displayName:
+          type: string
+          description: Ник
+        role:
+          type: string
+          enum:
+            - USER
+            - OPERATOR
+            - ADMIN
+          description: Роль
+        region:
+          type: string
+          nullable: true
+          description: Регион
+    AdminTrainerListData:
+      type: object
+      properties:
+        items:
+          type: array
+          description: Учётные записи с контактами
+          items:
+            $ref: "#/components/schemas/AdminTrainerItem"
+        total:
+          type: integer
+          description: Всего учётных записей
+    AdminOperatorCreatedData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор новой учётной записи
+        email:
+          type: string
+          format: email
+          description: Email
+        role:
+          type: string
+          description: OPERATOR
+    AdminOperatorUpdatedData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор учётной записи
+        role:
+          type: string
+          enum:
+            - OPERATOR
+            - ADMIN
+          description: Роль
+        isBlocked:
+          type: boolean
+          description: Признак блокировки
+    AccountBlockedData:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор учётной записи
+        isBlocked:
+          type: boolean
+          description: Новое состояние блокировки
+    AdminDeleteData:
+      type: object
+      properties:
+        deleted:
+          type: boolean
+          description: true — запись удалена
+        entity:
+          type: string
+          enum:
+            - pokemon
+            - trainer
+          description: Тип удалённой сущности
+    MatrixPairRequest:
+      type: object
+      required:
+        - a
+        - b
+      properties:
+        a:
+          type: array
+          description: "Первая прямоугольная матрица: массив строк одинаковой длины (1..50 × 1..50)"
+          items:
+            type: array
+            items:
+              type: number
+        b:
+          type: array
+          description: "Вторая прямоугольная матрица: массив строк одинаковой длины (1..50 × 1..50)"
+          items:
+            type: array
+            items:
+              type: number
+    MatrixResult:
+      type: object
+      properties:
+        rows:
+          type: integer
+          description: Число строк результата
+        cols:
+          type: integer
+          description: Число столбцов результата
+        values:
+          type: array
+          description: Значения матрицы
+          items:
+            type: array
+            items:
+              type: number
+    MatrixOperationData:
+      type: object
+      properties:
+        dimensions:
+          type: object
+          description: Размеры исходных матриц
+          properties:
+            a:
+              type: object
+              properties:
+                rows:
+                  type: integer
+                cols:
+                  type: integer
+            b:
+              type: object
+              properties:
+                rows:
+                  type: integer
+                cols:
+                  type: integer
+        sum:
+          allOf:
+            - $ref: "#/components/schemas/MatrixResult"
+          nullable: true
+          description: Сумма или null, если размеры различаются
+        product:
+          allOf:
+            - $ref: "#/components/schemas/MatrixResult"
+          nullable: true
+          description: Произведение или null, если A.cols ≠ B.rows
+        warnings:
+          type: array
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+              message:
+                type: string
+          description: Причины невыполнимых операций
+        operationId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Идентификатор записи журнала
+        durationMs:
+          type: number
+          description: Длительность расчёта, мс
+    MatrixLogEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Идентификатор записи журнала
+        aRows:
+          type: integer
+          description: Строк в матрице A
+        aCols:
+          type: integer
+          description: Столбцов в матрице A
+        bRows:
+          type: integer
+          description: Строк в матрице B
+        bCols:
+          type: integer
+          description: Столбцов в матрице B
+        sumComputed:
+          type: boolean
+          description: Вычислена ли сумма
+        productComputed:
+          type: boolean
+          description: Вычислено ли произведение
+        durationMs:
+          type: number
+          description: Длительность, мс
+        createdAt:
+          type: string
+          format: date-time
+          description: Момент операции

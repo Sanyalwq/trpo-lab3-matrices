@@ -6,28 +6,35 @@ const { Pool } = pg;
  * Подключение к PostgreSQL.
  *
  * Если строка подключения не задана, сервер работает в режиме без БД:
- * вычисления доступны, а история операций отдаёт 503 DATABASE_UNAVAILABLE.
+ * старый сервис ЛР3 (матрицы) продолжает считать, а PokéArena отвечает 503.
  */
 export function createDatabase({ connectionString, logger = console } = {}) {
   if (!connectionString) {
+    const err = new Error('База данных не сконфигурирована');
+    err.code = 'DATABASE_UNAVAILABLE';
+
     return {
       enabled: false,
       async ping() {
         return false;
       },
       async query() {
-        const err = new Error('База данных не сконфигурирована');
-        err.code = 'DATABASE_UNAVAILABLE';
+        throw err;
+      },
+      async tx() {
         throw err;
       },
       async close() {},
     };
   }
 
+  const needsSsl = process.env.DATABASE_SSL === 'true' || /sslmode=require/i.test(connectionString);
+
   const pool = new Pool({
     connectionString,
-    max: 5,
-    connectionTimeoutMillis: 3000,
+    ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+    max: 10,
+    connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 30000,
   });
 
@@ -48,6 +55,27 @@ export function createDatabase({ connectionString, logger = console } = {}) {
     query(text, params) {
       return pool.query(text, params);
     },
+    /**
+     * Транзакция на одном соединении: fn получает функцию query(text, params).
+     */
+    async tx(fn) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const result = await fn((text, params) => client.query(text, params));
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          // соединение уже сломано — исходная ошибка важнее
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
     async close() {
       await pool.end();
     },
@@ -55,8 +83,8 @@ export function createDatabase({ connectionString, logger = console } = {}) {
 }
 
 /**
- * Сохраняет операцию в журнал. Ошибка БД не должна ломать расчёт,
- * поэтому она только логируется.
+ * Журнал операций старого сервиса ЛР3 (матрицы).
+ * Ошибка БД не должна ломать расчёт, поэтому она только логируется.
  */
 export async function logOperation(db, operation, logger = console) {
   if (!db.enabled) return null;
