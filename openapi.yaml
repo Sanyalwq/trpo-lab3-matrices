@@ -5,7 +5,7 @@ info:
   description: 'REST API сервиса PokéArena (лабораторные работы №4–№5 по ТРПО). Обмен — HTTP и JSON (Content-Type: application/json), кодировка UTF-8, базовый путь /api/v1. Авторизация упрощена до заголовка X-User-Id: в нём передаётся UUID учётной записи с флагом is_logged_in = true. Успешный ответ: { "data": ... }. Ответ с ошибкой: { "error": { "code", "message", "details": [...] } }. В реализации два обязательных middleware: requireRole (403 FORBIDDEN) и rateLimit (429 TOO_MANY_REQUESTS, по умолчанию 100 запросов в минуту на IP).'
 servers:
   - url: /
-    description: Текущий хост (локально http://localhost:3000)
+    description: Текущий хост (запросы отправляются на адрес открытой страницы)
 tags:
   - name: Auth
     description: Регистрация, подтверждение email, вход, восстановление пароля, выход
